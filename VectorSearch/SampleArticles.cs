@@ -15,7 +15,35 @@ public static class SampleArticles
     /// <summary>The embedding of the search text "how do I make my database queries faster?".</summary>
     public static readonly SqlVector<float> DatabaseQuery = Vector(1.00f, 0.00f, 0.00f, 0.05f);
 
-    public static Article[] Create() =>
+    /// <summary>
+    /// Azure SQL won't build a vector index on fewer rows than this (Msg 42266), so the sample pads
+    /// the hand-picked articles with filler up to this count before it creates the index.
+    /// </summary>
+    public const int MinimumRowsForVectorIndex = 100;
+
+    /// <summary>The hand-picked articles followed by filler, <see cref="MinimumRowsForVectorIndex"/> rows in all.</summary>
+    public static Article[] Create()
+    {
+        var handPicked = HandPicked();
+        return [.. handPicked, .. Filler(MinimumRowsForVectorIndex - handPicked.Length)];
+    }
+
+    /// <summary>
+    /// Off-topic filler. Its databases dimension is always 0, so its cosine distance from
+    /// <see cref="DatabaseQuery"/> is at least 0.95 and it can never displace the database articles
+    /// from the top 3. The values come from the row number, so every run inserts the same rows.
+    /// </summary>
+    public static Article[] Filler(int count, int firstNumber = 1) =>
+    [
+        .. Enumerable.Range(firstNumber, count).Select(n => new Article
+        {
+            Title = $"Filler article {n}",
+            Body = "Padding so the table has enough rows for a vector index.",
+            Embedding = Vector(0.00f, 0.10f + n % 7 / 10f, 0.10f + n % 5 / 10f, 0.10f + n % 3 / 10f),
+        }),
+    ];
+
+    private static Article[] HandPicked() =>
     [
         new() { Title = "Tuning SQL Server indexes", Body = "How indexes speed up database queries and when to rebuild them.", Embedding = Vector(0.95f, 0.05f, 0.00f, 0.10f) },
         new() { Title = "Vector databases explained", Body = "Storing embeddings in a database and searching them by similarity.", Embedding = Vector(0.85f, 0.00f, 0.00f, 0.40f) },

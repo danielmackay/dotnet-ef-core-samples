@@ -42,8 +42,10 @@ public static class HybridSearch
 
     /// <summary>
     /// The nearest articles with VectorSearch(...).WithApproximate() (VECTOR_SEARCH), as in the EF Core docs.
-    /// EF Core 11 generates SQL that boxed SQL Server 2025 can't run yet (see readme).
+    /// Runs on Azure SQL; boxed SQL Server 2025 can't run EF Core 11's VECTOR_SEARCH syntax yet (see readme).
     /// </summary>
+    // The table has no vector index (Azure SQL needs 100+ rows to build one), so the engine answers
+    // WITH APPROXIMATE with an exact scan. On a handful of rows that's the right plan anyway.
     public static IQueryable<RankedHit> VectorSearchHits(ApplicationDbContext db) =>
         db.Articles
             .VectorSearch(a => a.Embedding, Vector, "cosine")
@@ -58,7 +60,7 @@ public static class HybridSearch
                 Position = 1 + db.Articles.Count(other => EF.Functions.VectorDistance("cosine", other.Embedding, Vector) < v.Distance),
             });
 
-    /// <summary>The nearest articles with an exact VECTOR_DISTANCE search, which runs on every SQL Server 2025 build.</summary>
+    /// <summary>The nearest articles with an exact VECTOR_DISTANCE search, which also runs on boxed SQL Server 2025.</summary>
     public static IQueryable<RankedHit> VectorDistanceHits(ApplicationDbContext db) =>
         db.Articles
             .OrderBy(a => EF.Functions.VectorDistance("cosine", a.Embedding, Vector))

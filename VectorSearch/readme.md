@@ -1,14 +1,16 @@
 # Vector Search
 
-EF Core 11 adds approximate nearest-neighbour search on SQL Server through the new `VECTOR_SEARCH()` function and vector indexes. This sample needs SQL Server 2025, which the AppHost provides.
+EF Core 11 adds approximate nearest-neighbour search on SQL Server through the new `VECTOR_SEARCH()` function and vector indexes. EF Core 11 generates the latest `VECTOR_SEARCH()` syntax, which Azure SQL Database supports but boxed SQL Server 2025 doesn't yet (see [below](#running-vector_search-on-sql-server-2025)). The AppHost's Azure SQL Database container runs it.
 
-> **Experimental.** `VECTOR_SEARCH()` and vector indexes are preview features in SQL Server and experimental APIs in EF Core 11. `HasVectorIndex`, `VectorSearch`, `WithApproximate` and `VectorSearchResult<T>` raise compile error `EF9105` until you opt in, which the project does with `<NoWarn>$(NoWarn);EF9105</NoWarn>`. The API or the SQL it generates may still change.
+> **Experimental.** `VECTOR_SEARCH()` and vector indexes are preview features in SQL Server 2025 and experimental APIs in EF Core 11. `HasVectorIndex`, `VectorSearch`, `WithApproximate` and `VectorSearchResult<T>` raise compile error `EF9105` until you opt in, which the project does with `<NoWarn>$(NoWarn);EF9105</NoWarn>`. The API or the SQL it generates may still change.
 
 ## The data
 
 `Article` has a `SqlVector<float>` property mapped to a `vector(4)` column. Real embeddings come from an embedding model and have hundreds or thousands of dimensions. This sample hand-picks 4-dimensional embeddings in `SampleArticles.cs`, with one dimension per topic (`[databases, cooking, travel, space]`). That way it runs offline, calls no AI service, and returns the same results on every run.
 
 The search vector stands for the question "how do I make my database queries faster?" (`[1, 0, 0, 0.05]`), so the nearest articles are the three about databases.
+
+Azure SQL won't build a vector index on fewer than 100 rows with a vector (*Msg 42266*), so `SampleArticles.Create()` pads the 8 hand-picked articles with 92 filler articles. Their databases dimension is always 0, so they're at least 0.95 away from the query and never reach the top 3. Their other values come from the row number, so every run inserts the same rows.
 
 The `Embedding` property is a non-nullable `SqlVector<float>`. `VectorSearch()` doesn't accept a nullable vector property (`CS8377`).
 
@@ -32,12 +34,14 @@ The `AddVectorIndex` migration creates:
 CREATE VECTOR INDEX [IX_Articles_Embedding] ON [Articles]([Embedding]) WITH (METRIC = 'cosine');
 ```
 
-On SQL Server 2025 there are two catches, both handled in the sample:
+Two things to know, both handled in the sample:
 
-- Vector indexes are a preview feature, so the database needs `PREVIEW_FEATURES` turned on first. The migration has a hand-added `ALTER DATABASE SCOPED CONFIGURATION SET PREVIEW_FEATURES = ON;`, run with `suppressTransaction: true` because that statement can't run inside a transaction.
-- A table with a vector index becomes **read-only**. Inserts fail with *Data modification statement failed because table 'Articles' has a vector index on it*. The sample therefore runs `Migrate("InitialCreate")`, inserts the articles, and only then runs `Migrate()` to add the index. Azure SQL Database's newer vector indexes don't have this limit.
+- Azure SQL needs **at least 100 rows** with a vector to build the index (*Msg 42266*). A failed attempt also leaves a disabled vector index behind in `sys.indexes`. So the sample runs `Migrate("InitialCreate")`, inserts its 100 articles, and only then runs `Migrate()` to add the index. Production tables usually have plenty of rows. For a new, empty table, add the index in a later migration.
+- On SQL Server 2025, vector indexes are a preview feature, so the database needs `PREVIEW_FEATURES` turned on first. The migration has a hand-added `ALTER DATABASE SCOPED CONFIGURATION SET PREVIEW_FEATURES = ON;`, run with `suppressTransaction: true` because that statement can't run inside a transaction. Azure SQL doesn't need it but accepts it, so the migration works on both.
 
-The sample checks that `sys.vector_indexes` lists `IX_Articles_Embedding`.
+Azure SQL's current vector indexes (version 3 in `sys.vector_indexes.build_parameters`) keep the table writable. On SQL Server 2025 a table with a vector index becomes read-only: inserts fail with *Data modification statement failed because table 'Articles' has a vector index on it*. The sample inserts one more article after creating the index to show the difference.
+
+The sample checks that `sys.vector_indexes` lists `IX_Articles_Embedding`, and that the table still accepts inserts.
 
 ## Approximate search
 
@@ -55,6 +59,8 @@ foreach (var (article, distance) in results)
 
 Each result is a `VectorSearchResult<Article>` with the entity in `Value` and the distance in `Distance`. `WithApproximate()` must come after `Take()`. The metric must match the index's metric.
 
+`WITH APPROXIMATE` *allows* the vector index; the optimizer still picks the plan by cost. On this sample's 101 rows it scans the table and computes exact distances. In a probe on the same container, the plan switched to the DiskANN index somewhere between 2,000 and 5,000 rows.
+
 ```sql
 SELECT TOP(@p1) WITH APPROXIMATE [a].[Id], [a].[Body], [a].[Title], [v].[Distance]
 FROM VECTOR_SEARCH(
@@ -70,7 +76,7 @@ ORDER BY [v].[Distance]
 
 Leave out `WithApproximate()` and SQL Server compares the query vector with every row (`TOP(@p1)` without `WITH APPROXIMATE`). That always finds the true nearest rows, but it's slower on big tables. EF logs warning `VectorSearchWithoutApproximateIndexWarning` to remind you.
 
-The other way to run an exact search is EF Core 10's `EF.Functions.VectorDistance`, which works on every SQL Server 2025 build:
+The other way to run an exact search is EF Core 10's `EF.Functions.VectorDistance`, which also works on boxed SQL Server 2025:
 
 ```csharp
 db.Articles
@@ -89,7 +95,7 @@ db.Articles
 
 EF Core 11 generates the **latest** `VECTOR_SEARCH()` syntax (`TOP(n) WITH APPROXIMATE` outside the function). Azure SQL Database, SQL database in Fabric and Azure SQL Managed Instance (always-up-to-date) support it. Boxed SQL Server 2025 (up to CU11 at the time of writing) only supports the earlier syntax with `TOP_N` inside `VECTOR_SEARCH()`, so it rejects both queries with *Incorrect syntax near 'APPROXIMATE'* or *Incorrect syntax near 'TOP_N'*.
 
-So on the AppHost's SQL Server the sample checks the generated SQL of both queries, records a `SKIP` (shown in the summary, e.g. `All 9 checks passed, 2 skipped`) instead of checking their results, and runs the exact search with `VectorDistance`. Against a server that supports the new syntax, it also runs both `VectorSearch` queries and checks their results. Only that exact error (102, *Incorrect syntax near 'APPROXIMATE'*, `'TOP_N'` or `'VECTOR_SEARCH'`) is a skip: any other error fails the sample.
+That's why the AppHost runs the Azure SQL Database container: there, both `VectorSearch` queries run and the sample checks their results. On SQL Server 2025, use `VectorDistance` for exact search until a cumulative update adds the new syntax.
 
 ## Vectors are no longer loaded by default
 
@@ -114,9 +120,9 @@ db.Articles.Select(a => new { a.Title, a.Embedding })
 
 The sample checks that:
 
-- the vector index exists in `sys.vector_indexes`
+- the vector index exists in `sys.vector_indexes`, and the table still accepts inserts
 - the approximate query's SQL contains `VECTOR_SEARCH` and `WITH APPROXIMATE`, and the exact query's SQL leaves out `WITH APPROXIMATE`
-- the approximate and exact searches return the three database articles, nearest first, with distances in ascending order (the `VectorSearch` result checks only run on servers that support the new syntax; see above)
+- the approximate and exact searches return the three database articles, nearest first, with distances in ascending order
 - a loaded entity's vector is empty and a projection returns it
 
 It exits with a non-zero code if any check fails.

@@ -6,7 +6,7 @@ namespace ComplexTypes11;
 
 /// <summary>
 /// Shows the index EF 11 generates for a <c>[]</c> path into a JSON complex collection. It's only
-/// scripted, never applied: SQL Server 2025 rejects the resulting <c>$[*]</c> JSON index path
+/// scripted, never applied: SQL Server 2025 and Azure SQL reject the resulting <c>$[*]</c> JSON index path
 /// (Msg 13683), although Cosmos DB accepts <c>[]</c> paths in its indexes.
 /// </summary>
 public class CollectionIndexContext : DbContext

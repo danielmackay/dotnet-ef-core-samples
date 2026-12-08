@@ -6,14 +6,14 @@ A collection of the latest features of EF Core.  These are the more interesting 
 
 ## Usage
 
-1. Run the AppHost to start SQL Server (SQL Server 2025 with Full-Text Search) and the Cosmos DB emulator (used by the Cosmos DB sample)
+1. Run the AppHost to start Azure SQL (a local container) and the Cosmos DB emulator (used by the Cosmos DB sample)
 2. Run any sample
 
-The stock SQL Server Linux image doesn't include Full-Text Search, so the AppHost builds its own image from [AppHost/SqlServer/Dockerfile](AppHost/SqlServer/Dockerfile), which adds the `mssql-server-fts` package. The first start takes a few minutes while Docker downloads about 700 MB of packages. Later starts reuse the built image.
+The AppHost runs the [Azure SQL Database container](https://learn.microsoft.com/en-us/azure/azure-sql/database/azure-sql-database-container-quickstart) (`mcr.microsoft.com/mssql/azure-sql-db-server`), which runs the Azure SQL Database engine locally. It's in **public preview** and licensed for local development and testing only, not production. It runs natively on amd64 and arm64, including Apple Silicon, so no emulation is needed. The image only publishes a `latest` tag, so the AppHost pins it by digest. The first start downloads about 2 GB.
 
-**Apple Silicon (ARM64) Macs:** SQL Server for Linux, and its full-text package, only ship for amd64, so the container runs under emulation. In Docker Desktop, turn on "Use Rosetta for x86_64/amd64 emulation on Apple Silicon" (Settings > General). OrbStack uses Rosetta by default. Docker prints a platform-mismatch warning, which you can ignore. Expect slower startup and slower full-text population than on an x64 machine.
+It supports everything the samples need: the `json` type, `JSON_CONTAINS`, compatibility level 170, EF Core 11's `VECTOR_SEARCH` syntax, writable vector indexes and full-text search. Full-text search works on arm64 in the pinned build, but the preview's FAQ lists it as x64 only, so on arm64 it's unofficial for now and a newer image could change that.
 
-The SQL Server container is persistent. If the FullTextSearch sample reports that Full-Text Search isn't installed after you pull this change, delete the old `sql` container in Docker so the AppHost recreates it from the new image.
+The SQL container is persistent. If you ran these samples before the switch to Azure SQL, delete the old `sql` container in Docker so the AppHost recreates it from the new image.
 
 Each sample is a self-contained console application that can be run independently to explore and learn.
 

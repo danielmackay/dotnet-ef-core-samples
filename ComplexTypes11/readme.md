@@ -132,7 +132,7 @@ modelBuilder.Entity<Order>().HasIndex("Lines[].Sku");
 CREATE JSON INDEX [IX_Orders_Lines_Sku] ON [Orders]([Lines]) FOR (N'$[*].Sku');
 ```
 
-SQL Server 2025 rejects `$[*]` in a JSON index path (`Msg 13683 Invalid JSON paths in JSON index`), so this index lives in a separate `CollectionIndexContext` that the sample only scripts with `GenerateCreateScript()` and never applies. A specific element (`Lines[0].Sku` → `$[0].Sku`) works on SQL Server, and Cosmos DB accepts `[]` paths in its indexes.
+SQL Server 2025 and Azure SQL (including the AppHost's container) reject `$[*]` in a JSON index path (`Msg 13683 Invalid JSON paths in JSON index`), so this index lives in a separate `CollectionIndexContext` that the sample only scripts with `GenerateCreateScript()` and never applies. A specific element (`Lines[0].Sku` → `$[0].Sku`) works on SQL Server, and Cosmos DB accepts `[]` paths in its indexes.
 
 ## What the sample checks
 

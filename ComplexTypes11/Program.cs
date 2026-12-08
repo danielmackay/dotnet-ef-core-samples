@@ -144,7 +144,7 @@ using (var db = new ApplicationDbContext(sql))
     Check.Equal(1, withMouse.Count, "one order has an MS-02 line");
     Check.Equal(2, withMouse.FirstOrDefault()?.Lines.Count, "that order's two lines round-trip");
 
-    // SQL Server 2025 rejects $[*] in CREATE JSON INDEX (Msg 13683), so this model is only scripted, never applied.
+    // SQL Server 2025 and Azure SQL reject $[*] in CREATE JSON INDEX (Msg 13683), so this model is only scripted, never applied.
     using var collectionIndexDb = new CollectionIndexContext();
     var script = collectionIndexDb.Database.GenerateCreateScript();
     var jsonIndexLine = script.Split('\n').FirstOrDefault(l => l.Contains("CREATE JSON INDEX", StringComparison.Ordinal))?.Trim();

@@ -12,7 +12,7 @@
 
   <ItemGroup>
     <PackageReference Include="Aspire.Hosting.Azure.CosmosDB"/>
-    <PackageReference Include="Aspire.Hosting.SqlServer"/>
+    <PackageReference Include="Aspire.Hosting.Azure.Sql"/>
   </ItemGroup>
 
 </Project>

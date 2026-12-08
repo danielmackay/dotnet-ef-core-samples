@@ -2,7 +2,7 @@
 
 EF Core 11 adds first-class support for SQL Server Full-Text Search: you declare full-text catalogs and indexes in the model so migrations create them, and query with the `FREETEXTTABLE()` and `CONTAINSTABLE()` table-valued functions, which return a relevance rank for each match. The sample ends with hybrid search: full-text and vector search merged with `FullJoin` and scored with reciprocal rank fusion.
 
-This sample needs SQL Server with Full-Text Search installed. The stock Linux image doesn't include it, so the AppHost builds a SQL Server 2025 image with the `mssql-server-fts` package added (see the repo readme, including the notes for Apple Silicon Macs). The sample checks `FULLTEXTSERVICEPROPERTY('IsFullTextInstalled')` first and stops with a `FAIL` line if Full-Text Search is missing.
+This sample needs SQL Server or Azure SQL with Full-Text Search installed. The AppHost's Azure SQL Database container includes it (see the repo readme: on arm64 it works but is unofficial during the preview). The stock SQL Server Linux image doesn't include it; it needs the `mssql-server-fts` package. The sample checks `FULLTEXTSERVICEPROPERTY('IsFullTextInstalled')` first and stops with a `FAIL` line if Full-Text Search is missing.
 
 ## Full-text index in the model
 
@@ -169,7 +169,7 @@ Things to watch for:
 - **Make the ranked-list type a struct.** `FullJoin` passes `null` for the missing side, so with a class the selector needs `t!.Title` (and `t != null` on a class that isn't an entity can't be translated). `RankedHit` is a `readonly struct`, so the selector gets a `RankedHit` whose columns are all NULL instead, and reads them without `!` or null checks.
 - The docs' `vs == null` doesn't compile: `VectorSearchResult<T>` is a struct.
 
-### Why there are two hybrid queries
+### Two hybrid queries
 
 The EF Core docs' version uses `VectorSearch(...).Take(3).WithApproximate()` for the vector side:
 
@@ -181,10 +181,12 @@ db.Articles
     .WithApproximate()
 ```
 
-EF Core 11 translates this to the latest `VECTOR_SEARCH` syntax, `SELECT TOP(3) WITH APPROXIMATE ... FROM VECTOR_SEARCH(...)`, which Azure SQL Database supports. Boxed SQL Server 2025 (up to CU11 at the time of writing) only has the earlier syntax and rejects it with `Incorrect syntax near 'APPROXIMATE'` (error 102). See the VectorSearch sample for details. So the sample:
+EF Core 11 translates this to the latest `VECTOR_SEARCH` syntax, `SELECT TOP(3) WITH APPROXIMATE ... FROM VECTOR_SEARCH(...)`, which Azure SQL Database (and the AppHost's Azure SQL container) supports. Boxed SQL Server 2025 (up to CU11 at the time of writing) only has the earlier syntax and rejects it with `Incorrect syntax near 'APPROXIMATE'` (error 102). See the VectorSearch sample for details. So the sample runs two versions:
 
-1. Builds the `VectorSearch` hybrid query and checks with `ToQueryString()` that its SQL contains `FREETEXTTABLE`, `VECTOR_SEARCH`, `WITH APPROXIMATE` and `FULL JOIN`. Then it tries to run it, and records a skip if the server rejects that syntax (error 102 near `APPROXIMATE`; any other error fails the sample). On a server that supports it, the result checks below run against it too.
-2. Runs the same hybrid search with an exact vector search, `EF.Functions.VectorDistance` (EF Core 10, not experimental, needs no vector index), which works on every SQL Server 2025 build. The result checks run on this query. Its SQL is `FREETEXTTABLE ... FULL JOIN (SELECT TOP(3) ... ORDER BY VECTOR_DISTANCE(...))`.
+1. **Section 5, the docs' version:** `FreeTextTable` + `VectorSearch(...).WithApproximate()`. It checks the SQL (`FREETEXTTABLE`, `VECTOR_SEARCH`, `WITH APPROXIMATE`, `FULL JOIN`), runs it, and checks the results.
+2. **Section 6, the alternative for SQL Server 2025:** the same hybrid search with an exact vector search, `EF.Functions.VectorDistance` (EF Core 10, not experimental). Its SQL is `FREETEXTTABLE ... FULL JOIN (SELECT TOP(3) ... ORDER BY VECTOR_DISTANCE(...))`, and it gets the same result checks. Use it where `VECTOR_SEARCH` isn't available yet.
+
+This table has **no vector index**: Azure SQL needs at least 100 rows to build one (*Msg 42266*), and padding these 5 articles with 95 more would muddy the full-text results. `VECTOR_SEARCH` doesn't need an index. Without one, the engine answers `WITH APPROXIMATE` with an exact scan, which is what you'd want on 5 rows anyway. The VectorSearch sample shows the index.
 
 `VectorSearch` and `WithApproximate` are experimental, so the project suppresses `EF9105` (see the csproj). `VectorSearch()` can't be nested in a subquery, so even the `VectorSearch` version counts closer rows with `VECTOR_DISTANCE` to get the vector positions.
 
@@ -202,8 +204,8 @@ The sample checks that:
 - the catalog and the index exist in `sys.fulltext_catalogs` / `sys.fulltext_indexes` after `Migrate()`
 - the index finishes populating with every row
 - the SQL uses `FREETEXTTABLE` / `CONTAINSTABLE`, results come back in descending rank order, and the expected article ranks first
-- the `VectorSearch` hybrid query's SQL has `FREETEXTTABLE`, `VECTOR_SEARCH ... WITH APPROXIMATE` and `FULL JOIN` (running it is a `SKIP` on a server without that syntax, counted in the summary)
-- the runnable hybrid query runs as one SQL statement with `FREETEXTTABLE`, `VECTOR_DISTANCE` and `FULL JOIN`; its results include an article only full-text search finds and one only vector search finds; the article both find ranks highest; and the results are in descending RRF score order
+- the `VectorSearch` hybrid query's SQL has `FREETEXTTABLE`, `VECTOR_SEARCH ... WITH APPROXIMATE` and `FULL JOIN`, and the `VectorDistance` hybrid query's SQL has `FREETEXTTABLE`, `VECTOR_DISTANCE` and `FULL JOIN`
+- each hybrid query runs as one SQL statement; its results include an article only full-text search finds and one only vector search finds; the article both find ranks highest; and the results are in descending RRF score order
 
 It exits with a non-zero code if any check fails.
 

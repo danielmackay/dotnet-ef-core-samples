@@ -1,5 +1,4 @@
 using Common;
-using Microsoft.Data.SqlClient;
 using Microsoft.Data.SqlTypes;
 using Microsoft.EntityFrameworkCore;
 using VectorSearch;
@@ -10,9 +9,8 @@ var sql = new SqlCapture();
 using var db = new ApplicationDbContext(sql);
 db.Database.EnsureDeleted();
 
-// On SQL Server 2025 a table becomes read-only once it has a vector index (Azure SQL's newer
-// vector indexes lift that), so the sample creates the table, inserts the rows, and only then
-// applies the migration that adds the index.
+// Azure SQL only builds a vector index over at least 100 rows with a vector (Msg 42266), so the
+// sample creates the table, inserts the rows, and only then applies the migration that adds the index.
 db.Database.Migrate("InitialCreate");
 db.Articles.AddRange(SampleArticles.Create());
 db.SaveChanges();
@@ -32,12 +30,22 @@ var vectorIndexes = db.Database
 Console.WriteLine($"Vector indexes on Articles: {string.Join(", ", vectorIndexes)}");
 Check.That(vectorIndexes.SequenceEqual(["IX_Articles_Embedding"]), "sys.vector_indexes lists IX_Articles_Embedding");
 
+// Azure SQL's current vector indexes keep the table writable (SQL Server 2025's earlier version makes
+// it read-only). The extra row is filler, so it doesn't change the search results below.
+db.Articles.AddRange(SampleArticles.Filler(1, firstNumber: SampleArticles.MinimumRowsForVectorIndex + 1));
+db.SaveChanges();
+db.ChangeTracker.Clear();
+Check.Equal(SampleArticles.MinimumRowsForVectorIndex + 1, db.Articles.Count(), "rows can still be inserted after the vector index is created");
+
 // The nearest articles to the query, worked out by hand from the embeddings in SampleArticles.
 string[] expectedTop3 = ["Querying JSON in SQL Server", "Tuning SQL Server indexes", "Vector databases explained"];
 var query = SampleArticles.DatabaseQuery;
 
 Console.WriteLine();
-Console.WriteLine("2. Approximate search: VectorSearch(...).Take(3).WithApproximate() uses the vector index");
+// WITH APPROXIMATE allows the vector index but doesn't force it: the optimizer picks the plan by cost.
+// On this sample's ~100 rows it scans the table and computes exact distances; on a table of a few
+// thousand rows or more it searches the DiskANN index instead.
+Console.WriteLine("2. Approximate search: VectorSearch(...).Take(3).WithApproximate() lets SQL use the vector index");
 var approximate = db.Articles
     .VectorSearch(a => a.Embedding, query, "cosine")
     .OrderBy(r => r.Distance)
@@ -48,13 +56,10 @@ Console.WriteLine(approximateSql);
 Check.That(approximateSql.Contains("VECTOR_SEARCH(", StringComparison.Ordinal), "approximate SQL uses VECTOR_SEARCH");
 Check.That(approximateSql.Contains("WITH APPROXIMATE", StringComparison.Ordinal), "approximate SQL uses TOP(...) WITH APPROXIMATE");
 
-var approximateResults = RunVectorSearch(approximate, "approximate VectorSearch results");
-if (approximateResults is not null)
-{
-    Print(approximateResults);
-    Check.That(approximateResults.Select(r => r.Value.Title).SequenceEqual(expectedTop3), "approximate search returns the 3 database articles, nearest first");
-    Check.Ascending(approximateResults.Select(r => r.Distance), "approximate search distances are in ascending order");
-}
+var approximateResults = approximate.ToList();
+Print(approximateResults);
+Check.That(approximateResults.Select(r => r.Value.Title).SequenceEqual(expectedTop3), "approximate search returns the 3 database articles, nearest first");
+Check.Ascending(approximateResults.Select(r => r.Distance), "approximate search distances are in ascending order");
 
 Console.WriteLine();
 Console.WriteLine("3. Exact search: the same query without WithApproximate() compares the query with every row");
@@ -67,15 +72,12 @@ Console.WriteLine(exactSql);
 Check.That(exactSql.Contains("VECTOR_SEARCH(", StringComparison.Ordinal) && !exactSql.Contains("APPROXIMATE", StringComparison.Ordinal),
     "exact SQL uses VECTOR_SEARCH without WITH APPROXIMATE");
 
-var exactResults = RunVectorSearch(exact, "exact VectorSearch results");
-if (exactResults is not null)
-{
-    Print(exactResults);
-    Check.That(exactResults.Select(r => r.Value.Title).SequenceEqual(expectedTop3), "exact VectorSearch returns the 3 database articles, nearest first");
-}
+var exactResults = exact.ToList();
+Print(exactResults);
+Check.That(exactResults.Select(r => r.Value.Title).SequenceEqual(expectedTop3), "exact VectorSearch returns the 3 database articles, nearest first");
 
-// VECTOR_DISTANCE (EF Core 10) is the other way to run an exact search, and it works on every
-// SQL Server 2025 build, so it's the exact search this sample can always execute.
+// VECTOR_DISTANCE (EF Core 10) is the other way to run an exact search. Unlike EF Core 11's
+// VECTOR_SEARCH syntax, it also runs on boxed SQL Server 2025.
 Console.WriteLine("Exact search with EF.Functions.VectorDistance:");
 sql.Clear();
 var nearest = db.Articles
@@ -115,22 +117,6 @@ Check.That(projectedValues.SequenceEqual([0.90f, 0.00f, 0.00f, 0.00f]), "an expl
 Check.Summary();
 
 Console.ReadLine();
-
-// EF Core 11 emits the latest VECTOR_SEARCH syntax (TOP(n) WITH APPROXIMATE), which boxed SQL Server
-// 2025 rejects (see Common/VectorSearchSyntax). The SQL is still checked above, so the sample skips
-// only the execution there. Any other error fails the sample.
-static List<VectorSearchResult<Article>>? RunVectorSearch(IQueryable<VectorSearchResult<Article>> search, string description)
-{
-    try
-    {
-        return search.ToList();
-    }
-    catch (SqlException ex) when (VectorSearchSyntax.IsUnsupported(ex))
-    {
-        Check.Skip(description, $"this SQL Server doesn't support EF Core 11's VECTOR_SEARCH syntax yet: {ex.Message.FirstLine()}");
-        return null;
-    }
-}
 
 static void Print(IEnumerable<VectorSearchResult<Article>> results)
 {

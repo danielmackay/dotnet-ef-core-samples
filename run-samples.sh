@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Runs every console sample against the AppHost's SQL Server (127.0.0.1:1700)
+# Runs every console sample against the AppHost's Azure SQL container (127.0.0.1:1700)
 # and reports each sample's exit code. Exits non-zero if any sample failed.
 #
 # Usage: ./run-samples.sh [Sample ...]    (no arguments = every sample)
 #
 # Samples that end with Console.ReadLine() get an empty stdin so they exit.
-# Start the AppHost first (dotnet run --project AppHost) so SQL Server is up.
+# Start the AppHost first (dotnet run --project AppHost) so the databases are up.
 
 set -uo pipefail
 cd "$(dirname "$0")"
