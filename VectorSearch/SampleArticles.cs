@@ -16,32 +16,50 @@ public static class SampleArticles
     public static readonly SqlVector<float> DatabaseQuery = Vector(1.00f, 0.00f, 0.00f, 0.05f);
 
     /// <summary>
-    /// Azure SQL won't build a vector index on fewer rows than this (Msg 42266), so the sample pads
-    /// the hand-picked articles with filler up to this count before it creates the index.
+    /// How many rows the sample seeds. Azure SQL won't build a vector index on fewer than 100 rows
+    /// (Msg 42266), and on a few hundred rows the optimizer still prefers scanning the table to
+    /// searching the index, because a scan of a small table is cheaper. At this size it picks the
+    /// index, so the approximate search below really is an approximate nearest-neighbour search.
     /// </summary>
-    public const int MinimumRowsForVectorIndex = 100;
+    public const int RowCount = 5000;
 
-    /// <summary>The hand-picked articles followed by filler, <see cref="MinimumRowsForVectorIndex"/> rows in all.</summary>
+    /// <summary>The hand-picked articles followed by filler, <see cref="RowCount"/> rows in all.</summary>
     public static Article[] Create()
     {
         var handPicked = HandPicked();
-        return [.. handPicked, .. Filler(MinimumRowsForVectorIndex - handPicked.Length)];
+        return [.. handPicked, .. Filler(RowCount - handPicked.Length)];
     }
 
     /// <summary>
-    /// Off-topic filler. Its databases dimension is always 0, so its cosine distance from
-    /// <see cref="DatabaseQuery"/> is at least 0.95 and it can never displace the database articles
-    /// from the top 3. The values come from the row number, so every run inserts the same rows.
+    /// Filler with a distinct embedding per row. Duplicate vectors make the DiskANN graph a poor
+    /// guide to the nearest neighbours, so the approximate search would miss them; spread-out,
+    /// unique vectors keep its recall in line with the exact search.
+    /// Each filler vector is at most 80% "databases" (cosine similarity to <see cref="DatabaseQuery"/>
+    /// of at most about 0.85, a distance of at least 0.15), so it can never displace the three
+    /// database articles, whose distances are below 0.08. Each row seeds its own Random, so every
+    /// run inserts the same rows.
     /// </summary>
     public static Article[] Filler(int count, int firstNumber = 1) =>
     [
         .. Enumerable.Range(firstNumber, count).Select(n => new Article
         {
             Title = $"Filler article {n}",
-            Body = "Padding so the table has enough rows for a vector index.",
-            Embedding = Vector(0.00f, 0.10f + n % 7 / 10f, 0.10f + n % 5 / 10f, 0.10f + n % 3 / 10f),
+            Body = "Padding so the table is large enough for SQL to search the vector index.",
+            Embedding = FillerEmbedding(new Random(n)),
         }),
     ];
+
+    private static SqlVector<float> FillerEmbedding(Random random)
+    {
+        var cooking = 0.05f + random.NextSingle();
+        var travel = 0.05f + random.NextSingle();
+        var space = 0.05f + random.NextSingle();
+        var otherTopics = MathF.Sqrt(cooking * cooking + travel * travel + space * space);
+
+        // databases / |v| <= 0.8 when databases <= (0.8 / 0.6) * |other topics|.
+        var databases = random.NextSingle() * 0.8f / 0.6f * otherTopics;
+        return Vector(databases, cooking, travel, space);
+    }
 
     private static Article[] HandPicked() =>
     [

@@ -32,20 +32,20 @@ Check.That(vectorIndexes.SequenceEqual(["IX_Articles_Embedding"]), "sys.vector_i
 
 // Azure SQL's current vector indexes keep the table writable (SQL Server 2025's earlier version makes
 // it read-only). The extra row is filler, so it doesn't change the search results below.
-db.Articles.AddRange(SampleArticles.Filler(1, firstNumber: SampleArticles.MinimumRowsForVectorIndex + 1));
+db.Articles.AddRange(SampleArticles.Filler(1, firstNumber: SampleArticles.RowCount + 1));
 db.SaveChanges();
 db.ChangeTracker.Clear();
-Check.Equal(SampleArticles.MinimumRowsForVectorIndex + 1, db.Articles.Count(), "rows can still be inserted after the vector index is created");
+Check.Equal(SampleArticles.RowCount + 1, db.Articles.Count(), "rows can still be inserted after the vector index is created");
 
 // The nearest articles to the query, worked out by hand from the embeddings in SampleArticles.
 string[] expectedTop3 = ["Querying JSON in SQL Server", "Tuning SQL Server indexes", "Vector databases explained"];
 var query = SampleArticles.DatabaseQuery;
 
 Console.WriteLine();
-// WITH APPROXIMATE allows the vector index but doesn't force it: the optimizer picks the plan by cost.
-// On this sample's ~100 rows it scans the table and computes exact distances; on a table of a few
-// thousand rows or more it searches the DiskANN index instead.
-Console.WriteLine("2. Approximate search: VectorSearch(...).Take(3).WithApproximate() lets SQL use the vector index");
+// WITH APPROXIMATE allows the vector index but doesn't force it: the optimizer picks the plan by cost,
+// and on a small table a full scan with exact distances is cheaper. SampleArticles seeds enough rows
+// that it searches the DiskANN index instead.
+Console.WriteLine("2. Approximate search: VectorSearch(...).Take(3).WithApproximate() searches the vector index");
 var approximate = db.Articles
     .VectorSearch(a => a.Embedding, query, "cosine")
     .OrderBy(r => r.Distance)
@@ -60,6 +60,7 @@ var approximateResults = approximate.ToList();
 Print(approximateResults);
 Check.That(approximateResults.Select(r => r.Value.Title).SequenceEqual(expectedTop3), "approximate search returns the 3 database articles, nearest first");
 Check.Ascending(approximateResults.Select(r => r.Distance), "approximate search distances are in ascending order");
+Check.That(PlanSeeksVectorIndex(db, approximateSql: true), "approximate search's plan seeks the vector index (Vector Index Seek)");
 
 Console.WriteLine();
 Console.WriteLine("3. Exact search: the same query without WithApproximate() compares the query with every row");
@@ -75,6 +76,7 @@ Check.That(exactSql.Contains("VECTOR_SEARCH(", StringComparison.Ordinal) && !exa
 var exactResults = exact.ToList();
 Print(exactResults);
 Check.That(exactResults.Select(r => r.Value.Title).SequenceEqual(expectedTop3), "exact VectorSearch returns the 3 database articles, nearest first");
+Check.That(!PlanSeeksVectorIndex(db, approximateSql: false), "exact search's plan scans the table instead of the vector index");
 
 // VECTOR_DISTANCE (EF Core 10) is the other way to run an exact search. Unlike EF Core 11's
 // VECTOR_SEARCH syntax, it also runs on boxed SQL Server 2025.
@@ -117,6 +119,28 @@ Check.That(projectedValues.SequenceEqual([0.90f, 0.00f, 0.00f, 0.00f]), "an expl
 Check.Summary();
 
 Console.ReadLine();
+
+// Reads the cached plan of the VECTOR_SEARCH query this run executed: the plan, not the SQL text,
+// shows whether SQL searched the vector index. EF sends parameterised batches, whose sql_text has no
+// database id, so the plan's dbid attribute ties it to this database. EnsureDeleted at the start
+// drops this database's old plans, so only this run's queries are in the cache.
+static bool PlanSeeksVectorIndex(ApplicationDbContext db, bool approximateSql)
+{
+    var plans = db.Database
+        .SqlQuery<string>($"""
+            SELECT CAST(qp.query_plan AS nvarchar(max)) AS [Value]
+            FROM sys.dm_exec_query_stats qs
+            CROSS APPLY sys.dm_exec_sql_text(qs.sql_handle) st
+            CROSS APPLY sys.dm_exec_query_plan(qs.plan_handle) qp
+            CROSS APPLY sys.dm_exec_plan_attributes(qs.plan_handle) pa
+            WHERE pa.attribute = 'dbid' AND CAST(pa.value AS int) = DB_ID()
+              AND st.text LIKE {"%FROM VECTOR_SEARCH(%"}
+              AND CASE WHEN st.text LIKE {"%WITH APPROXIMATE%"} THEN 1 ELSE 0 END = {(approximateSql ? 1 : 0)}
+            """)
+        .ToList();
+    Check.That(plans.Count > 0, $"the {(approximateSql ? "approximate" : "exact")} search's plan is in the plan cache");
+    return plans.Any(plan => plan.Contains("PhysicalOp=\"Vector Index Seek\"", StringComparison.Ordinal));
+}
 
 static void Print(IEnumerable<VectorSearchResult<Article>> results)
 {
