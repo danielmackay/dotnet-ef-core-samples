@@ -10,8 +10,9 @@ public partial class _20261113215918_InitialCreate : Migration
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        // Added by hand. HasFullTextCatalog breaks 'migrations add' in EF Core 11.0.0 (dotnet/efcore#39599),
+        // NOTE: [2026-12-08] DM - Added by hand. HasFullTextCatalog breaks 'migrations add' in EF Core 11.0.0,
         // so the catalog isn't in the model. Full-text DDL can't run inside a transaction.
+        // see https://github.com/dotnet/efcore/issues/39599
         migrationBuilder.Sql("CREATE FULLTEXT CATALOG [ftCatalog];", suppressTransaction: true);
 
         migrationBuilder.CreateTable(

@@ -77,8 +77,8 @@ async Task GroupByImprovements()
     topBlogs.ForEach(x => Console.WriteLine($"{x.Category}: most-liked post is on {x.TopBlog}"));
     Console.WriteLine(sql.Last);
     Check.Equal(2, topBlogs.Count, "one row per category");
-    Check.Equal("EF Core Blog", topBlogs[0].TopBlog, "Features: most-liked post is on the EF Core Blog");
-    Check.Equal("Aspire Blog", topBlogs[1].TopBlog, "Releases: most-liked post is on the Aspire Blog");
+    Check.Equal("EF Core Blog", topBlogs.ElementAtOrDefault(0)?.TopBlog, "Features: most-liked post is on the EF Core Blog");
+    Check.Equal("Aspire Blog", topBlogs.ElementAtOrDefault(1)?.TopBlog, "Releases: most-liked post is on the Aspire Blog");
     Check.Equal(1, sql.Commands.Count, "runs as a single server-side query");
     Check.That(sql.Last.Contains("ROW_NUMBER() OVER(PARTITION BY", StringComparison.Ordinal), "SQL picks the top row per group with ROW_NUMBER()");
     Check.That(sql.Last.Contains("JOIN [Blogs]", StringComparison.Ordinal), "SQL joins Blogs to reach the top row's navigation");
@@ -92,8 +92,8 @@ async Task GroupByImprovements()
         .ToListAsync();
     ratings.ForEach(x => Console.WriteLine($"{x.Category}: total blog rating {x.TotalBlogRating}"));
     Console.WriteLine(sql.Last);
-    Check.Equal(10, ratings[0].TotalBlogRating, "Features: 5 + 5");
-    Check.Equal(8, ratings[1].TotalBlogRating, "Releases: 5 + 3");
+    Check.Equal(10, ratings.ElementAtOrDefault(0)?.TotalBlogRating, "Features: 5 + 5");
+    Check.Equal(8, ratings.ElementAtOrDefault(1)?.TotalBlogRating, "Releases: 5 + 3");
     Check.That(sql.Last.Contains("SUM([b].[Rating])", StringComparison.Ordinal), "SQL sums the joined Blogs column directly");
     Check.That(sql.Last.Contains("JOIN [Blogs]", StringComparison.Ordinal) && sql.Last.Contains("GROUP BY", StringComparison.Ordinal),
         "SQL joins Blogs before grouping (no correlated subquery)");
@@ -159,7 +159,6 @@ async Task NoOpCasts()
     Check.That(!sql.Last.Contains("CAST(", StringComparison.Ordinal), "SQL has no CAST( around the converted column");
 }
 
-// Finds the alias SQL Server gives a table, e.g. "[People] AS [p]" -> "[p]".
 // The columns after the last ORDER BY, or empty if there's none.
 static string OrderByOf(string sqlText)
 {
@@ -167,6 +166,7 @@ static string OrderByOf(string sqlText)
     return start < 0 ? string.Empty : sqlText[(start + "ORDER BY".Length)..].Trim();
 }
 
+// Finds the alias SQL Server gives a table, e.g. "[People] AS [p]" -> "[p]", or empty if there's none.
 static string AliasOf(string sqlText, string table)
 {
     var marker = $"[{table}] AS ";
@@ -174,7 +174,7 @@ static string AliasOf(string sqlText, string table)
     if (start < 0) return string.Empty;
     start += marker.Length;
     var end = sqlText.IndexOf(']', start);
-    return sqlText[start..(end + 1)];
+    return end < 0 ? string.Empty : sqlText[start..(end + 1)];
 }
 
 static async Task Seed(ApplicationDbContext db)

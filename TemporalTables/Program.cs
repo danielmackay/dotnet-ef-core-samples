@@ -62,8 +62,9 @@ Check.That(history.Select(h => h.Price).SequenceEqual([10.00M, 15.00M, 20.00M]),
 Check.That(history.All(h => h.PeriodStart != default && h.PeriodEnd != default), "period values are populated");
 Check.That(history.Zip(history.Skip(1)).All(pair => pair.First.PeriodStart < pair.Second.PeriodStart), "PeriodStart increases from row to row");
 Check.That(history.Zip(history.Skip(1)).All(pair => pair.First.PeriodEnd == pair.Second.PeriodStart), "each version ends when the next one starts");
-Check.Equal(DateTime.MaxValue.Date, history[^1].PeriodEnd.Date, "current version is open-ended (PeriodEnd = 9999-12-31)");
-Check.Equal(history[^1].PeriodStart, product.PeriodStart, "entity query and projection agree on PeriodStart");
+var current = history.LastOrDefault();
+Check.Equal<DateTime?>(DateTime.MaxValue.Date, current?.PeriodEnd.Date, "current version is open-ended (PeriodEnd = 9999-12-31)");
+Check.Equal<DateTime?>(current?.PeriodStart, product.PeriodStart, "entity query and projection agree on PeriodStart");
 Check.That(sql.Last.Contains("FOR SYSTEM_TIME ALL", StringComparison.Ordinal), "SQL queries the temporal history");
 Check.That(sql.Last.Contains("ORDER BY [p].[PeriodStart]", StringComparison.Ordinal), "SQL orders by the period column directly");
 Check.Summary();

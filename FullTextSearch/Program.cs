@@ -23,6 +23,7 @@ await using (var master = new SqlConnection(DbConnectionFactory.Create("master")
 if (!Check.Equal(1, fullTextInstalled, "SQL Server has Full-Text Search installed"))
 {
     Console.WriteLine("Start the AppHost: its Azure SQL Database container includes full-text search (see readme).");
+    Check.Summary();
     return;
 }
 

@@ -9,6 +9,6 @@ public class Article
     public required string Body { get; set; }
 
     // Non-nullable on purpose: VectorSearch() only accepts a non-nullable vector property.
-    // SqlVector<float> is a struct, so "no value loaded" shows up as Embedding.IsNull.
+    // SqlVector<float> is a struct, so "no value loaded" shows up as default(SqlVector<float>), not null.
     public SqlVector<float> Embedding { get; set; }
 }

@@ -32,7 +32,7 @@ dotnet build EfCoreSamples.slnx -nologo -v q || { echo "Build failed"; exit 1; }
 failed=0
 results=()
 for name in "${samples[@]}"; do
-  log="$(mktemp -t "sample-$name")"
+  log="$(mktemp "${TMPDIR:-/tmp}/sample-$name.XXXXXX")"
   if contains "$name" "${web[@]}"; then
     dotnet run --no-build --project "$name" </dev/null >"$log" 2>&1 &
     pid=$!

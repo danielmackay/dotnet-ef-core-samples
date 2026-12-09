@@ -27,8 +27,9 @@ public class ApplicationDbContext(SqlCapture sqlCapture) : DbContext
         //
         //     modelBuilder.HasFullTextCatalog(CatalogName);
         //
-        // In EF Core 11.0.0 that breaks migrations (dotnet/efcore#39599, see readme), so the
-        // InitialCreate migration creates the catalog with a line of SQL instead.
+        // NOTE: [2026-12-08] DM - In EF Core 11.0.0 that breaks 'migrations add', so the InitialCreate
+        // migration creates the catalog with a line of SQL instead.
+        // see https://github.com/dotnet/efcore/issues/39599
 
         var article = modelBuilder.Entity<Article>();
 
